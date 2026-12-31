@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forever Images</title>
+<style>
+  body { font: 16px system-ui, sans-serif; background: #111; color: #eee; max-width: 900px; margin: 0 auto; padding: 24px 16px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; }
+  input { flex: 1; min-width: 220px; padding: 12px; border-radius: 8px; border: 1px solid #444; background: #1c1c1c; color: inherit; font: inherit; }
+  button { padding: 12px 18px; border-radius: 8px; border: 0; font: inherit; cursor: pointer; background: #7c5cff; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  #status { min-height: 1.5em; color: #aaa; }
+  #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  figure { margin: 0; }
+  img { width: 100%; border-radius: 8px; display: block; }
+  figcaption { font-size: 13px; color: #999; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>Forever Images</h1>
+<form id="form">
+  <input id="prompt" placeholder="A fox reading a newspaper on the moon" maxlength="500" required>
+  <button id="start">Generate forever</button>
+  <button id="stop" type="button" disabled>Stop</button>
+</form>
+<p id="status" role="status"></p>
+<div id="gallery"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+let run = null;
+
+function add(image) {
+  const figure = document.createElement('figure');
+  const link = Object.assign(document.createElement('a'), { href: image.url, target: '_blank' });
+  link.append(Object.assign(document.createElement('img'), { src: image.url, alt: image.prompt }));
+  figure.append(link, Object.assign(document.createElement('figcaption'), { textContent: image.prompt }));
+  $('gallery').prepend(figure);
+  while ($('gallery').children.length > 60) $('gallery').lastChild.remove();
+}
+
+const pause = (ms, signal) => new Promise((done) => {
+  const timer = setTimeout(done, ms);
+  signal.addEventListener('abort', () => { clearTimeout(timer); done(); });
+});
+
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const prompt = $('prompt').value.trim();
+  if (!prompt || run) return;
+  run = new AbortController();
+  const { signal } = run;
+  $('start').disabled = true;
+  $('stop').disabled = false;
+
+  let count = 0, failures = 0;
+  $('status').textContent = 'Generating your first image...';
+  while (!signal.aborted) {
+    try {
+      const res = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+        signal,
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error);
+      add(body);
+      failures = 0;
+      $('status').textContent = `${++count} made. Working on the next one (the free service is slow)...`;
+    } catch (err) {
+      if (signal.aborted) break;
+      const wait = Math.min(300, 15 * 2 ** failures++);
+      $('status').textContent = `${err.message}. Retrying in ${wait}s...`;
+      await pause(wait * 1000, signal);
+    }
+  }
+});
+
+$('stop').addEventListener('click', () => {
+  run.abort();
+  run = null;
+  $('start').disabled = false;
+  $('stop').disabled = true;
+  $('status').textContent = 'Stopped.';
+});
+
+fetch('/api/images').then((r) => r.json()).then((images) => images.reverse().forEach(add));
+</script>
+</body>
+</html>
